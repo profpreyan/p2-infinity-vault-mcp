@@ -12,7 +12,7 @@ let library = null;
 
 async function loadLibrary() {
   if (library) return library;
-  const res = await fetch(LIBRARY_URL);
+  const res = await fetch(LIBRARY_URL, { headers: { "x-vault-key": process.env.VAULT_MCP_KEY || "" } });
   if (!res.ok) throw new Error('Failed to fetch library.json');
   library = await res.json();
   return library;

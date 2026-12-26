@@ -10,7 +10,7 @@ let grabs: { videos: any[]; shots: any[] } | null = null;
 
 async function loadLibrary(): Promise<any[]> {
   if (library) return library;
-  const res = await fetch(LIBRARY_URL, { next: { revalidate: 300 } });
+  const res = await fetch(LIBRARY_URL, { headers: { "x-vault-key": process.env.VAULT_MCP_KEY || "" }, next: { revalidate: 300 } });
   if (!res.ok) throw new Error('Failed to fetch library.json');
   library = await res.json();
   return library!;
@@ -18,7 +18,7 @@ async function loadLibrary(): Promise<any[]> {
 
 async function loadGrabs(): Promise<{ videos: any[]; shots: any[] }> {
   if (grabs) return grabs;
-  const res = await fetch(GRABS_URL, { next: { revalidate: 300 } });
+  const res = await fetch(GRABS_URL, { headers: { "x-vault-key": process.env.VAULT_MCP_KEY || "" }, next: { revalidate: 300 } });
   if (!res.ok) throw new Error('Failed to fetch grabs.json');
   grabs = await res.json();
   return grabs!;
