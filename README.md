@@ -34,6 +34,6 @@ After deploy: `https://p2-infinity-vault-mcp.vercel.app/api/mcp`
 
 `https://p2-infinity-vault-mcp.vercel.app/api/crm/mcp?key=<CRM key>`
 
-Tools: `crm_list`, `crm_get`, `crm_add`, `crm_update`, `crm_delete`, `crm_stats`.
-The key is forwarded to the password-checked Supabase RPCs (`crm_list`, `crm_upsert`, `crm_delete`);
+Tools: `crm_list`, `crm_get`, `crm_add`, `crm_update`, `crm_archive` (archive or restore), `crm_delete`, `crm_stats`.
+The key is forwarded to the password-checked Supabase RPCs (`crm_list`, `crm_upsert`, `crm_archive`, `crm_delete`);
 any value accepted by `crm._ok` works. The server stores no secret. Keep the URL private.

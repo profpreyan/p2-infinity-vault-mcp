@@ -2,7 +2,7 @@ import { createMcpHandler } from 'mcp-handler';
 import { z } from 'zod';
 
 // CRM MCP. The connector URL carries ?key=<token>; the key is passed straight to the
-// password-checked Supabase RPCs (crm_list / crm_upsert / crm_delete), so this server stores no secret.
+// password-checked Supabase RPCs (crm_list / crm_upsert / crm_archive / crm_delete), so this server stores no secret.
 const SB = 'https://oyehwvvpsdpkhpbtoylb.supabase.co';
 const ANON = 'sb_publishable_HEY-CuAb3JqyaXmWlzrakg_3CfjZAqD';
 const STAGES = ['Lead', 'Contacted', 'Meeting', 'Proposal Sent', 'Negotiation', 'Won', 'Lost'] as const;
@@ -23,7 +23,8 @@ async function rpc(key: string, fn: string, args: Record<string, unknown> = {}) 
 
 const text = (o: unknown) => ({ content: [{ type: 'text' as const, text: typeof o === 'string' ? o : JSON.stringify(o, null, 2) }] });
 const brief = (r: any) => ({ id: r.id, lead_no: r.lead_no, name: r.name, company: r.company, stage: r.stage, priority: r.priority,
-  segment: r.segment, instagram: r.instagram, email: r.email, location: r.location, next_action: r.next_action, next_date: r.next_date, value: r.value });
+  segment: r.segment, instagram: r.instagram, email: r.email, location: r.location, next_action: r.next_action, next_date: r.next_date, value: r.value,
+  ...(r.archived_at ? { archived_at: r.archived_at } : {}) });
 
 async function find(key: string, ref: string) {
   const rows: any[] = await rpc(key, 'crm_list');
@@ -63,14 +64,15 @@ const fieldsSchema = {
 
 function build(key: string) {
   return createMcpHandler((server) => {
-    server.tool('crm_list', 'List/search CRM prospects with filters. Returns brief records.', {
+    server.tool('crm_list', 'List/search CRM prospects with filters. Returns brief records. Archived prospects are left out unless archived is true.', {
       query: z.string().optional().describe('Text search over name, company, IG, notes, location, segment'),
       stage: z.enum(STAGES).optional(), priority: z.enum(['A', 'B', 'C']).optional(),
       segment: z.string().optional().describe('Substring of segment, e.g. "manager", "label", "Production"'),
       due: z.boolean().optional().describe('Only open prospects with next_date today or earlier'),
+      archived: z.boolean().optional().describe('true lists only the archive; default lists only active prospects'),
       limit: z.number().int().min(1).max(200).optional(),
-    }, async ({ query, stage, priority, segment, due, limit = 50 }) => {
-      let rows: any[] = await rpc(key, 'crm_list');
+    }, async ({ query, stage, priority, segment, due, archived = false, limit = 50 }) => {
+      let rows: any[] = (await rpc(key, 'crm_list')).filter((r: any) => !!r.archived_at === archived);
       const today = new Date().toISOString().slice(0, 10);
       if (stage) rows = rows.filter(r => r.stage === stage);
       if (priority) rows = rows.filter(r => r.priority === priority);
@@ -103,6 +105,16 @@ function build(key: string) {
       return text({ updated: await rpc(key, 'crm_upsert', { rec }) });
     });
 
+    server.tool('crm_archive', 'Move prospects to the archive, or restore them. Reversible; nothing is deleted.', {
+      refs: z.array(z.string()).min(1).max(200).describe('UUIDs, lead numbers, company or contact names'),
+      restore: z.boolean().optional().describe('true moves them back to active'),
+    }, async ({ refs, restore = false }) => {
+      const pids: string[] = [];
+      for (const ref of refs) pids.push((await find(key, ref)).id);
+      const rows: any[] = await rpc(key, 'crm_archive', { pids, archive: !restore });
+      return text({ [restore ? 'restored' : 'archived']: rows.map(brief) });
+    });
+
     server.tool('crm_delete', 'Permanently delete a prospect. Confirm with the user first.', {
       ref: z.string(), confirm: z.literal(true).describe('Must be true'),
     }, async ({ ref }) => {
@@ -111,12 +123,13 @@ function build(key: string) {
       return text(`Deleted ${cur.lead_no ?? ''} ${cur.company} (${cur.name})`);
     });
 
-    server.tool('crm_stats', 'Pipeline summary: counts and USD value by stage, priority and segment; follow-ups due.', {}, async () => {
-      const rows: any[] = await rpc(key, 'crm_list');
+    server.tool('crm_stats', 'Pipeline summary: counts and USD value by stage, priority and segment; follow-ups due. Covers active prospects; win rate also counts archived deals.', {}, async () => {
+      const all: any[] = await rpc(key, 'crm_list');
+      const rows = all.filter(r => !r.archived_at);
       const today = new Date().toISOString().slice(0, 10);
       const group = (k: string) => rows.reduce((m: any, r) => { const g = r[k] || '—'; m[g] ??= { count: 0, value: 0 }; m[g].count++; m[g].value += Number(r.value || 0); return m; }, {});
-      const won = rows.filter(r => r.stage === 'Won').length, lost = rows.filter(r => r.stage === 'Lost').length;
-      return text({ total: rows.length, by_stage: group('stage'), by_priority: group('priority'), by_segment: group('segment'),
+      const won = all.filter(r => r.stage === 'Won').length, lost = all.filter(r => r.stage === 'Lost').length;
+      return text({ total: rows.length, archived: all.length - rows.length, by_stage: group('stage'), by_priority: group('priority'), by_segment: group('segment'),
         win_rate: won + lost ? Math.round(won / (won + lost) * 100) + '%' : null,
         follow_ups_due: rows.filter(r => r.next_date && r.next_date <= today && !['Won', 'Lost'].includes(r.stage)).map(brief) });
     });
